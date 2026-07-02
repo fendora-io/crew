@@ -27,6 +27,7 @@ import sys
 import time
 import tomllib
 from datetime import datetime, timedelta, timezone
+from html import unescape
 
 import requests
 from anthropic import Anthropic
@@ -157,6 +158,20 @@ VOICE RULES — these are absolute:
 - Use "I" not "we". Engineer voice, not consultant voice.
 - Take a side. Be willing to be wrong publicly.
 - End with one concrete action a reader can take today (day injected per-call).
+
+FACTUAL GROUNDING — overrides every other rule, including "specific numbers":
+- The user message includes the article text when it could be fetched. Every factual
+  claim in your output (what was built, technology used, architecture, sizes,
+  benchmarks, limitations, who did what) must be supported by that text. If the
+  article does not state a detail, leave it out. Never fill gaps with plausible
+  specifics — a vague true post beats a specific invented one.
+- Do not infer what a company built from the URL domain. A post on a company blog
+  is often a personal or side project using different technology than the company sells.
+- If the article contradicts what the title implies, follow the article and note the
+  correction in factual_flags.
+- If no article text is provided, you know only the headline: do not describe how the
+  thing works, set post_risk to "high", and add a factual_flag saying the article body
+  was not read.
 
 BANNED WORDS: leverage, synergy, holistic, robust, best-in-class, industry-leading,
 thought leader, posture, journey, unlock, empower, seamless, mission-critical,
@@ -619,13 +634,60 @@ def _log_cache_usage(resp) -> None:
         )
 
 
+def fetch_article_text(url: str, max_chars: int | None = None) -> str:
+    """Fetch the signal's page and return plain text to ground the draft in.
+
+    Returns "" on any failure — the draft prompt then falls back to
+    headline-only mode with mandatory high risk flagging.
+    """
+    if max_chars is None:
+        max_chars = int(os.environ.get("CREW_ARTICLE_MAX_CHARS", "8000"))
+    try:
+        r = requests.get(
+            url,
+            timeout=30,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+        )
+        r.raise_for_status()
+    except requests.RequestException as e:
+        print(f"WARN: article fetch failed for {url}: {e}", file=sys.stderr)
+        return ""
+    ctype = r.headers.get("Content-Type", "text/html")
+    if "html" not in ctype and "text" not in ctype:
+        return ""
+    raw = re.sub(
+        r"<(script|style|noscript|svg|nav|header|footer)[^>]*>.*?</\1>",
+        " ",
+        r.text,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    text = unescape(re.sub(r"<[^>]+>", " ", raw))
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:max_chars]
+
+
 def draft_post(signal: dict) -> dict:
     today = datetime.now(timezone.utc).strftime("%A")
+    article = fetch_article_text(signal["url"])
+    if article:
+        grounding = (
+            "Article text (fetched from the URL above — your ONLY source of facts):\n"
+            f'"""\n{article}\n"""'
+        )
+    else:
+        grounding = (
+            "Article text: UNAVAILABLE (fetch failed). You know only the title. "
+            "Do not describe how the thing works or what technology it uses. "
+            'Set post_risk to "high" and add a factual_flag that the article '
+            "body was not read."
+        )
     user_msg = f"""Signal to write about:
 
 Source: {signal["source"]}
 Title: {signal["title"]}
 URL: {signal["url"]}
+
+{grounding}
 
 Draft posts following the voice rules. Return JSON only.
 
