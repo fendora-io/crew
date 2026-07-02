@@ -169,6 +169,9 @@ FACTUAL GROUNDING — overrides every other rule, including "specific numbers":
   is often a personal or side project using different technology than the company sells.
 - If the article contradicts what the title implies, follow the article and note the
   correction in factual_flags.
+- Never invent first-person experience: do not claim to have tested, run, deployed,
+  benchmarked, or "spent the morning with" the thing. React to the source instead:
+  "the README shows", "the demo does", "what I'd test first".
 - If no article text is provided, you know only the headline: do not describe how the
   thing works, set post_risk to "high", and add a factual_flag saying the article body
   was not read.
@@ -194,6 +197,13 @@ LENGTHS:
 - X thread: 5-8 tweets, each <=270 chars. First tweet is the hook + promise.
   Each subsequent tweet stands alone but earns the next.
 - Hook: one line, under 100 chars, quotable.
+
+SKIP OPTION — off-topic signals:
+- If the signal has no security, platform engineering, cloud, CI/CD, or
+  AI-engineering angle for this audience, do NOT write a post about declining it.
+  Return exactly this JSON and nothing else: {"skip": true, "skip_reason": "one sentence why"}
+- Skip is only for off-topic signals. A weak-but-relevant signal still gets a
+  full draft with honest preflight flags.
 
 OUTPUT FORMAT — return strict JSON only, no preamble, no code fences:
 {
@@ -271,6 +281,7 @@ JSON DISCIPLINE:
 - x_thread must be a JSON array of strings, 5–8 items, each <=270 chars.
 - hashtags must be a JSON array of 3–4 strings, each starting with #.
 - why_it_matters is for the author (Telegram card), not for publication.
+- When skipping, return only {"skip": true, "skip_reason": "..."} — no other keys.
 - Do not wrap the JSON in markdown code fences.
 - Prefer active verbs in hooks: "Rotate", "Block", "Pin", "Delete", "Measure".
 - Never use em dashes (—) anywhere in the output, including preflight fields.
@@ -487,24 +498,41 @@ def fetch_github_trending() -> list[dict]:
     # Take the first /owner/repo href from each article (skipping /sponsors/ etc.).
     for article_m in re.finditer(r"<article[^>]*>(.*?)</article>", html, re.DOTALL):
         article = article_m.group(1)
+        path = ""
         for href_m in re.finditer(r'href="(/[^"?#]+)"', article):
-            path = href_m.group(1).strip()
-            if not re.match(r"^/[\w.-]+/[\w.-]+$", path):
+            cand = href_m.group(1).strip()
+            if not re.match(r"^/[\w.-]+/[\w.-]+$", cand):
                 continue
-            if path.startswith("/sponsors/"):
+            if cand.startswith("/sponsors/"):
                 continue
-            if path in seen_paths:
-                break
-            seen_paths.add(path)
-            out.append(
-                {
-                    "id": f"gh:{path}",
-                    "source": "GitHub Trending",
-                    "title": path.lstrip("/"),
-                    "url": f"https://github.com{path}",
-                }
-            )
+            path = cand
             break
+        if not path or path in seen_paths:
+            continue
+        seen_paths.add(path)
+        # Repo description is the first <p> in the article block.
+        # \b after "p" so <path> (svg icons) doesn't match.
+        desc = ""
+        p_m = re.search(r"<p(?:\s[^>]*)?>(.*?)</p>", article, re.DOTALL)
+        if p_m:
+            desc = unescape(re.sub(r"<[^>]+>", " ", p_m.group(1)))
+            desc = re.sub(r"\s+", " ", desc).strip()
+        # Trending is unfiltered by GitHub — keep only repos with a DevSecOps
+        # angle, matched on path + description (repo names alone rarely match).
+        blob = f"{path} {desc}".lower()
+        if not any(k in blob for k in DEVSECOPS_KEYWORDS):
+            continue
+        title = path.lstrip("/")
+        if desc:
+            title = f"{title}: {desc}"
+        out.append(
+            {
+                "id": f"gh:{path}",
+                "source": "GitHub Trending",
+                "title": title,
+                "url": f"https://github.com{path}",
+            }
+        )
     return out[:15]
 
 
@@ -559,7 +587,7 @@ def fetch_cves() -> list[dict]:
 
 
 def gather_signals() -> list[dict]:
-    """Run all sources, dedup, rank, return top 3."""
+    """Run all sources, dedup, rank. Returns all candidates, best first."""
     candidates = []
     for fn in (fetch_hn, fetch_github_trending, fetch_cves):
         try:
@@ -585,7 +613,7 @@ def gather_signals() -> list[dict]:
         return 50  # GitHub trending is fallback
 
     fresh.sort(key=score, reverse=True)
-    return fresh[:3]
+    return fresh
 
 
 # ============================================================
@@ -918,17 +946,35 @@ def main():
         )
         return
 
+    # Draft top candidates until we have MAX_POSTS. Signals the model marks
+    # {"skip": true} (off-topic) are consumed and replaced by the next candidate,
+    # capped so a bad day can't burn unbounded API calls.
+    max_posts = int(os.environ.get("CREW_MAX_POSTS", "3"))
+    max_attempts = int(os.environ.get("CREW_MAX_DRAFT_ATTEMPTS", "6"))
     drafts = []
-    for s in signals:
+    skipped = []
+    for s in signals[:max_attempts]:
+        if len(drafts) >= max_posts:
+            break
         try:
-            drafts.append({"signal": s, "draft": draft_post(s)})
+            d = draft_post(s)
             mark_seen(s["id"])
+            if d.get("skip"):
+                reason = d.get("skip_reason", "no reason given")
+                print(f"crew: skipped {s['id']} (off-topic): {reason}", file=sys.stderr)
+                skipped.append(s)
+                continue
+            drafts.append({"signal": s, "draft": d})
         except Exception as e:
             print(f"WARN: drafting {s['id']} failed: {e}", file=sys.stderr)
             tg_send(f"⚠️ Drafting failed for: {s['title'][:100]}\nError: {e}")
 
     if not drafts:
-        tg_send("⚠️ Found signals but all drafting attempts failed. Check logs.")
+        if skipped:
+            names = ", ".join(s["title"][:60] for s in skipped)
+            tg_send(f"☕ Signals found but all were off-topic after review: {names}")
+        else:
+            tg_send("⚠️ Found signals but all drafting attempts failed. Check logs.")
         return
 
     send_digest(drafts)
