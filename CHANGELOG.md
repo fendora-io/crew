@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6] — 2026-07-02
+
 ### Fixed
 - GitHub Trending signals bypassed all relevance filtering: the include-keyword
   filter only applied to HN, so on slow news days random trending repos (e.g. a
@@ -116,7 +118,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Issue templates and PR template.
 - SECURITY.md with threat model and disclosure process.
 
-[Unreleased]: https://github.com/fendora-io/crew/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/fendora-io/crew/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/fendora-io/crew/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/fendora-io/crew/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/fendora-io/crew/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/fendora-io/crew/compare/v0.2.2...v0.2.3
