@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Drafts hallucinated article content: the drafting prompt only received the
+  title and URL, so Claude invented technical details (July 1: claimed ngrok
+  "compiled Kubernetes to WebAssembly" when the article explicitly says the
+  opposite — it's a TypeScript port). `draft_post` now fetches the article
+  body (`fetch_article_text`, cap via `CREW_ARTICLE_MAX_CHARS`, default 8000
+  chars) and the voice prompt gets a FACTUAL GROUNDING section: every claim
+  must come from the fetched text; if the fetch fails the draft is
+  headline-only with `post_risk: high` and a factual flag.
+
 ## [0.2.4] — 2026-06-27
 
 ### Fixed
