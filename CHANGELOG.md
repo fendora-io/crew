@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- GitHub Trending signals bypassed all relevance filtering: the include-keyword
+  filter only applied to HN, so on slow news days random trending repos (e.g. a
+  fitness dataset) filled digest slots and the model wrote "I won't write about
+  this one" posts. The scraper now extracts each repo's description and keeps
+  only repos matching the `include` keywords (path + description); descriptions
+  also feed the exclude filter and the Telegram card title.
+
+### Added
+- Drafting skip escape hatch: the model can return `{"skip": true, "skip_reason"}`
+  for off-topic signals instead of a refusal-shaped post. Skipped signals are
+  consumed and replaced by the next ranked candidate until `CREW_MAX_POSTS`
+  (default 3) drafts exist, capped at `CREW_MAX_DRAFT_ATTEMPTS` (default 6).
+
 ## [0.2.5] — 2026-07-02
 
 ### Fixed
